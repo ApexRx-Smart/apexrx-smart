@@ -55,6 +55,10 @@ os.environ["UPLOAD_DIR"] = tempfile.mkdtemp(prefix="apexrx-uploads-")
 # the in-memory fake (see fake_bucket). tests/test_supabase_live.py builds its
 # own client and only runs when SUPABASE_LIVE_TESTS=1.
 os.environ["DOCUMENT_STORAGE"] = "local"
+# Push notifications are off unless a test installs the mock provider
+# (tests/test_push_notifications.py); never the real Expo Push Service.
+os.environ["PUSH_PROVIDER"] = ""
+os.environ["EXPO_ACCESS_TOKEN"] = ""
 
 from alembic.config import Config  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -68,7 +72,7 @@ from app.main import app  # noqa: E402
 TABLES = (
     "reservation_collection, reservation_status_history, reservation, offer_unit_acknowledgement, "
     "product_reservation_history, "
-    "notification_read, notification, conversation_read, message, quotation_item, quotation, "
+    "push_delivery, push_device, notification_read, notification, conversation_read, message, quotation_item, quotation, "
     "procurement_request_item, procurement_request, conversation, "
     "auth_session, organization_invitation, password_reset, email_verification, phone_verification, search_event, purchase_order_status_history, purchase_order_item, purchase_order, "
     "stock_adjustment, product_offer, stock, product, drug, organization_document, "
@@ -92,6 +96,8 @@ def _clean():
     from app.services.email import set_email_provider
     from app.services.email.mock import mock_provider
     from app.services.password_reset import limiter as reset_limiter
+    from app.services.push import set_push_provider
+    from app.services.push.mock import mock_provider as push_mock
     from app.services.sms import set_sms_provider
     from app.services.sms.mock import mock_provider as sms_mock
 
@@ -99,10 +105,11 @@ def _clean():
                   message_limiter.reset, procurement_limiter.reset, reservation_limiter.reset):
         reset()
     yield
-    for reset in (login_limiter.reset, mock_provider.reset, reset_limiter.reset, sms_mock.reset):
+    for reset in (login_limiter.reset, mock_provider.reset, reset_limiter.reset, sms_mock.reset, push_mock.reset):
         reset()
     set_email_provider(None)
     set_sms_provider(None)
+    set_push_provider(None)
     with engine.begin() as conn:
         conn.execute(text(f"TRUNCATE {TABLES} RESTART IDENTITY CASCADE"))
 

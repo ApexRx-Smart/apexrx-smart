@@ -750,6 +750,26 @@ Reservations are addressed by their reference (`RX-` and 10 characters), never b
 - `RESERVATION_MAX_OPEN_PER_PATIENT` (default 3) caps a patient's open reservations.
 - Browser checks (local backend and a disposable database only): `frontend/tests/e2e_pharmacy_reservations.py` covers the pharmacy workspace (access, groups, filters, actions, collection and override, shortfall, reservation settings and the branch minimum, notifications, suspension, languages, phone); `frontend/tests/e2e_reservations.py` covers the Reserve button, the sign-in handoff, submission and retries, errors, the list, details, cancellation, updates, isolation, the three languages and a 390px phone.
 
+### Push notifications (patient app)
+
+The patient mobile app (`apexrx-mobile`) receives a push notification when a pharmacy confirms, declines or cancels a reservation, when the pharmacy is suspended (`reservation_withdrawn`), and when a reservation expires. These are the patient notifications the reservation engine already records. Pushing happens afterwards and never inside those transactions, so a slow or unavailable push service can never block or undo a reservation change.
+
+| Endpoint | Who | Notes |
+|---|---|---|
+| `PUT /push-devices` `{token, platform, locale}` | Patients | Registers an Expo push token (`ExponentPushToken[…]`) for this account. `platform` is `ios` or `android`; `locale` is `en`, `fr` or `rw` (the language of the texts). Idempotent. A token registered by another account moves to this one and only receives what happens from then on. At most `PUSH_MAX_DEVICES_PER_USER` (10) phones per account. |
+| `POST /push-devices/remove` `{token}` | Any signed-in user | Called by the app on sign-out. Only removes the caller's own token. Always 204. |
+
+How it works (`backend/app/services/push/`):
+- **An outbox (`push_delivery`).** After a pharmacy confirms, declines or cancels, after an admin suspends a pharmacy (FastAPI background tasks), and after each batch of the expiry job, `deliver_pending` queues the recent patient notifications that have no outbox row yet. It then claims the pending rows (`FOR UPDATE SKIP LOCKED`, so two senders never send the same one) and sends one message per registered phone through the [Expo Push Service](https://docs.expo.dev/push-notifications/sending-notifications/). Each row ends as `sent`, `no_device`, `failed` (after 3 attempts while Expo was unreachable) or `given_up` (older than `PUSH_MAX_AGE_HOURS`).
+- **Only new events.** A phone receives only notifications created after it was registered.
+- **Privacy.** Texts show on lock screens and travel through Expo, Apple and Google, so they name only the pharmacy (and its branch) and the reservation reference. They never include the medicine, the quantity, the phone number or the pharmacy's reason; the patient opens the app for those. The data payload is the reference and kind only. Logs contain counts, never tokens or texts.
+- **Clean-up.** Tokens that Expo reports as `DeviceNotRegistered` are deleted. Push receipts (Apple or Google refusing a message after Expo accepted it) are not checked yet.
+- **Expiry pushes depend on the expiry job.** Expiries are recorded by the scheduled job, or when someone opens the reservation. Until that job is scheduled (see OPERATIONS.md), a patient learns of an expiry only when it is recorded.
+
+Configuration: `PUSH_PROVIDER=expo` switches it on. Leaving it unset (the default) sends nothing and records nothing, and the in-app notifications are unchanged. `mock` is for development and tests and is refused in production. `EXPO_ACCESS_TOKEN` is only needed if "enhanced security for push" is enabled in the Expo dashboard. The Kinyarwanda texts (`app/services/push/messages.py`) need a native speaker's review, like the app's own.
+
+Tests: `tests/test_push_notifications.py` (database, with the mock provider) and `tests/test_push_expo.py` (the HTTP adapter against a fake transport; nothing reaches Expo).
+
 ## Frontend and Backend Integration
 
 Run the frontend and backend in separate terminals during local development. CORS allows `http://127.0.0.1:5501` and `http://localhost:5501` by default; change it with `CORS_ORIGINS`.

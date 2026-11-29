@@ -21,6 +21,7 @@ from app.api import (
     password_reset,
     phone_verification,
     procurement,
+    push,
     reservations,
     search,
 )
@@ -29,6 +30,7 @@ from app.core.config import settings
 from app.core.database import engine
 from app.core.errors import AppError, register_error_handlers
 from app.services.email import email_configuration_problem
+from app.services.push import push_configuration_problem
 from app.services.sms import sms_configuration_problem, sms_is_sandbox
 
 logging.basicConfig(level=logging.INFO)
@@ -138,6 +140,10 @@ elif _sms_problem:
 elif sms_is_sandbox():
     _log.warning("SMS codes use the eSMS Africa SANDBOX: they are simulated and never reach a phone.")
 
+_push_problem = push_configuration_problem()
+if _push_problem:
+    _log.info("Push notifications to the patient app are off (%s). They stay visible in the app.", _push_problem)
+
 if os.environ.get("RENDER") and not settings.trusted_client_ip_header:
     logging.getLogger("apexrx").warning(
         "TRUSTED_CLIENT_IP_HEADER is not set: on Render every request comes from a private proxy address, "
@@ -165,6 +171,7 @@ app.include_router(messaging.notifications_router, prefix="/notifications", tags
 app.include_router(reservations.patient_router, prefix="/reservations", tags=["Patient reservations"])
 app.include_router(reservations.pharmacy_router, prefix="/organizations", tags=["Pharmacy reservations"])
 app.include_router(reservations.settings_router, prefix="/catalogue", tags=["Reservation settings"])
+app.include_router(push.router, prefix="/push-devices", tags=["Push notifications"])
 app.include_router(admin.router, prefix="/admin", tags=["Admin"])
 app.include_router(search.legacy_router, tags=["Search"])
 if not settings.is_production:

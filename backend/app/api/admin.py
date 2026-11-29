@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, BackgroundTasks, Query
 from sqlalchemy import func, or_, select
 
 from app.api.auth import normalize_email
@@ -31,6 +31,7 @@ from app.schemas.organizations import (
     OrganizationResponse,
 )
 from app.services import applications, reservations
+from app.services.push.delivery import deliver_pending_in_background
 
 router = APIRouter()
 
@@ -130,7 +131,7 @@ def get_organization(organization_id: int, _: AdminUser, db: DbSession):
 
 @router.post("/organizations/{organization_id}/review", response_model=AdminOrganizationDetail)
 def review_organization(
-    organization_id: int, payload: OrganizationReview, admin: AdminUser, db: DbSession
+    organization_id: int, payload: OrganizationReview, admin: AdminUser, db: DbSession, background: BackgroundTasks
 ):
     """Approve, reject or suspend an organization. Only approved organizations
     can publish stock/offers, search suppliers and send or receive orders.
@@ -185,6 +186,7 @@ def review_organization(
     ):
         db.flush()  # the reservation trigger checks the suspended status
         reservations.cancel_for_suspension(db, organization_id)
+        background.add_task(deliver_pending_in_background)  # the patients' phones
     db.commit()
     return _organization_detail(db, organization)
 

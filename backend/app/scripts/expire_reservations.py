@@ -46,6 +46,7 @@ from app.core import schema
 from app.core.config import settings
 from app.core.database import SessionLocal, engine
 from app.services import reservations
+from app.services.push import delivery as push_delivery
 
 EXIT_OK, EXIT_FAILED, EXIT_INTERRUPTED = 0, 1, 2
 # Per transaction: a batch never waits long for a lock or runs away.
@@ -83,6 +84,19 @@ def one_batch(batch_size: int) -> reservations.ExpiryResult:
         return reservations.expire_due_batch(db, limit=batch_size)
 
 
+def push_after_batch() -> None:
+    """Push the patients' expiry notifications just committed (best effort:
+    never fails the run; app/services/push/delivery.py)."""
+    with SessionLocal() as db:
+        try:
+            result = push_delivery.deliver_pending(db)
+        except Exception as exc:  # noqa: BLE001 - expiry is recorded whatever happens to the push
+            emit("push", outcome="failed", **_error_fields(exc))
+            return
+    if not result.skipped:
+        emit("push", outcome="done", **result.as_log())
+
+
 def run(batch_size: int, max_batches: int, stop: threading.Event, check_only: bool = False) -> int:
     started = time.monotonic()
     totals = {"batches": 0, "expired": 0, "unanswered": 0, "uncollected": 0, "notifications": 0}
@@ -111,6 +125,8 @@ def run(batch_size: int, max_batches: int, stop: threading.Event, check_only: bo
             emit("batch", number=totals["batches"], expired=len(result.expired), unanswered=result.unanswered,
                  uncollected=result.uncollected, notifications=result.notifications,
                  duration_ms=round((time.monotonic() - batch_started) * 1000))
+            if result.notifications:
+                push_after_batch()
             if len(result.expired) < batch_size:
                 break  # nothing more this run could take
         after = due()

@@ -28,6 +28,7 @@ from app.models.procurement import (
     Quotation,
     QuotationItem,
 )
+from app.models.push import PushDelivery, PushDevice
 from app.models.reservations import (
     OfferUnitAcknowledgement,
     ProductReservationHistory,
@@ -70,6 +71,8 @@ __all__ = [
     "Product",
     "ProductOffer",
     "PurchaseOrder",
+    "PushDelivery",
+    "PushDevice",
     "PurchaseOrderItem",
     "PurchaseOrderStatusHistory",
     "SearchEvent",

@@ -139,6 +139,20 @@ class Settings(BaseSettings):
     # "esms" (eSMS Africa), or "mock" (development and tests only: messages are
     # kept in memory; refused in production). Unset: SMS is unavailable.
     sms_provider: str | None = None
+    # Push notifications to the patient app (app/services/push). "expo" sends
+    # through the Expo Push Service; "mock" (development and tests only) keeps
+    # them in memory. Unset: nothing is sent, notifications stay in the app.
+    push_provider: str | None = None
+    # Optional Expo access token ("enhanced security for push" in the Expo
+    # dashboard). Server-side only; required once that setting is switched on.
+    expo_access_token: SecretStr | None = None
+    expo_push_timeout_seconds: float = Field(default=10, gt=0, le=60)
+    # A notification not delivered within this many hours (Expo unreachable)
+    # is given up: news that old is no longer worth a phone alert.
+    push_max_age_hours: int = Field(default=24, ge=1, le=72)
+    # Phones (push tokens) kept per patient account; the oldest goes first.
+    push_max_devices_per_user: int = Field(default=10, ge=1, le=50)
+
     # Keyed HMAC for stored codes and client IPs. Server-side only (Render
     # environment), at least 32 characters, never the JWT secret.
     otp_hmac_secret: SecretStr | None = None
@@ -244,7 +258,7 @@ class Settings(BaseSettings):
             raise ValueError(f"OTP_HMAC_SECRET must be at least {MIN_JWT_SECRET_LENGTH} characters long.")
         return value
 
-    @field_validator("email_provider", "sms_provider", mode="before")
+    @field_validator("email_provider", "sms_provider", "push_provider", mode="before")
     @classmethod
     def _normalize_provider(cls, value: object) -> object:
         if isinstance(value, str):

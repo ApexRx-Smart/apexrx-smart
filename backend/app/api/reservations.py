@@ -27,7 +27,7 @@ suspension are system operations with no endpoint here.
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Query, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Path, Query, Response, status
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import case, exists, func, or_, select
 from sqlalchemy.orm import Session, aliased
@@ -94,6 +94,7 @@ from app.schemas.reservations import (
     UnitInfo,
 )
 from app.services import reservations as engine
+from app.services.push.delivery import deliver_pending_in_background
 from app.services.reservations import (
     INELIGIBLE,
     SETTINGS_PROBLEMS,
@@ -553,12 +554,15 @@ def _act(db: Session, user: User, organization_id: int, reference: str, roles=AL
 @pharmacy_router.post(
     "/{organization_id}/reservations/{reference}/confirm", response_model=PharmacyReservationDetail
 )
-def confirm_reservation(organization_id: int, reference: ReferencePath, user: CurrentUser, db: DbSession):
+def confirm_reservation(
+    organization_id: int, reference: ReferencePath, user: CurrentUser, db: DbSession, background: BackgroundTasks
+):
     """Allocate the requested quantity for 24 hours (any role). 409 when the
     unreserved stock no longer covers it, the medicine or branch is no longer
     eligible, the unit changed, or the response deadline passed."""
     reservation_id = _act(db, user, organization_id, reference)
     engine.confirm(db, user, organization_id, reservation_id)
+    background.add_task(deliver_pending_in_background)  # tells the patient's phone
     return _pharmacy_detail(db, user, organization_id, reference)
 
 
@@ -566,11 +570,17 @@ def confirm_reservation(organization_id: int, reference: ReferencePath, user: Cu
     "/{organization_id}/reservations/{reference}/decline", response_model=PharmacyReservationDetail
 )
 def decline_reservation(
-    organization_id: int, reference: ReferencePath, payload: ReservationDecision, user: CurrentUser, db: DbSession
+    organization_id: int,
+    reference: ReferencePath,
+    payload: ReservationDecision,
+    user: CurrentUser,
+    db: DbSession,
+    background: BackgroundTasks,
 ):
     """Decline a pending request with a reason the patient will see (any role)."""
     reservation_id = _act(db, user, organization_id, reference)
     engine.decline(db, user, organization_id, reservation_id, payload.reason)
+    background.add_task(deliver_pending_in_background)
     return _pharmacy_detail(db, user, organization_id, reference)
 
 
@@ -578,11 +588,17 @@ def decline_reservation(
     "/{organization_id}/reservations/{reference}/cancel", response_model=PharmacyReservationDetail
 )
 def cancel_reservation(
-    organization_id: int, reference: ReferencePath, payload: ReservationDecision, user: CurrentUser, db: DbSession
+    organization_id: int,
+    reference: ReferencePath,
+    payload: ReservationDecision,
+    user: CurrentUser,
+    db: DbSession,
+    background: BackgroundTasks,
 ):
     """Cancel a CONFIRMED reservation with a reason (owners and managers)."""
     reservation_id = _act(db, user, organization_id, reference, roles=MANAGERS)
     engine.cancel_by_pharmacy(db, user, organization_id, reservation_id, payload.reason)
+    background.add_task(deliver_pending_in_background)
     return _pharmacy_detail(db, user, organization_id, reference)
 
 
