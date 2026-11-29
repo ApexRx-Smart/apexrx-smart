@@ -18,6 +18,7 @@ import uuid
 from datetime import datetime, timezone
 
 import pytest
+from fastapi import BackgroundTasks
 from sqlalchemy import select
 
 from app.api import admin as admin_api
@@ -48,11 +49,11 @@ from tests.reservation_support import (
 )
 
 
-def api_call(user_id_, fn, *args):
+def api_call(user_id_, fn, *args, **kwargs):
     """Call an API route function directly, in its own session, as the user."""
     db = session(user_id_)
     try:
-        return "ok", fn(*args, db.get(User, user_id_), db)
+        return "ok", fn(*args, db.get(User, user_id_), db, **kwargs)
     except Exception as exc:  # noqa: BLE001
         db.rollback()
         return "error", exc
@@ -97,7 +98,8 @@ def suspend_uncommitted(admin_id, org_id):
 
 def suspend_via_api(w):
     return api_call(w.admin, admin_api.review_organization, w.org,
-                    OrganizationReview(decision=OrganizationDecision.SUSPENDED, notes="Licence review"))
+                    OrganizationReview(decision=OrganizationDecision.SUSPENDED, notes="Licence review"),
+                    background=BackgroundTasks())  # FastAPI's; the push it queues is not run here
 
 
 # 1 -------------------------------------------------------------------------
